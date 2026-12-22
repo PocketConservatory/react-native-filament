@@ -78,6 +78,14 @@ export interface RenderableManager extends PointerHolder {
   setReceiveShadow(renderable: Entity, receiveShadow: boolean): void
 
   /**
+   * Changes whether or not the renderable is skipped when its bounding box is outside of the camera's view.
+   * An animator moves the vertices of a skinned mesh, but not its bounding box, which stays where the rest pose
+   * put it. Disable culling for such a mesh, or it can disappear while it is still in view.
+   * @default true
+   **/
+  setCulling(renderable: Entity, enabled: boolean): void
+
+  /**
    * Creates a plane with the material provided. Creates it at the 0,0,0 origin.
    * @param shadowMaterial See {@link Engine.createMaterial}
    * @worklet

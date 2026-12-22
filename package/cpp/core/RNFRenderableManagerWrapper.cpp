@@ -18,6 +18,7 @@ void RenderableManagerWrapper::loadHybridMethods() {
   registerHybridMethod("changeMaterialTextureMap", &RenderableManagerWrapper::changeMaterialTextureMap, this);
   registerHybridMethod("setCastShadow", &RenderableManagerWrapper::setCastShadow, this);
   registerHybridMethod("setReceiveShadow", &RenderableManagerWrapper::setReceiveShadow, this);
+  registerHybridMethod("setCulling", &RenderableManagerWrapper::setCulling, this);
   registerHybridMethod("createPlane", &RenderableManagerWrapper::createPlane, this);
   registerHybridMethod("createImageBackgroundShape", &RenderableManagerWrapper::createImageBackgroundShape, this);
   registerHybridMethod("destroyEntity", &RenderableManagerWrapper::destroyEntity, this);
@@ -52,6 +53,9 @@ void RenderableManagerWrapper::setCastShadow(std::shared_ptr<EntityWrapper> enti
 }
 void RenderableManagerWrapper::setReceiveShadow(std::shared_ptr<EntityWrapper> entityWrapper, bool receiveShadow) {
   pointee()->setReceiveShadow(entityWrapper, receiveShadow);
+}
+void RenderableManagerWrapper::setCulling(std::shared_ptr<EntityWrapper> entityWrapper, bool enabled) {
+  pointee()->setCulling(entityWrapper, enabled);
 }
 std::shared_ptr<EntityWrapper> RenderableManagerWrapper::createPlane(std::shared_ptr<MaterialWrapper> materialWrapper, double halfExtendX,
                                                                      double halfExtendY, double halfExtendZ) {
