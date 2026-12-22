@@ -181,23 +181,18 @@ void AnimatorWrapper::applyAnimationTo(EntityNameMap entitiesNameMap) {
 
 void AnimatorWrapper::syncInstances() {
   _transformManager.openLocalTransformTransaction();
-
-  for (auto const& [id, instanceToSync] : _syncMap) {
-    EntityNameMap entityNameMap = _instanceEntityMap[id];
-    if (entityNameMap.empty()) {
-      [[unlikely]];
-      continue;
-    }
-
+  for (auto const& [id, entityNameMap] : _instanceEntityMap) {
     applyAnimationTo(entityNameMap);
+  }
+  _transformManager.commitLocalTransformTransaction();
 
 #if HAS_FILAMENT_ANIMATOR_PATCH
-    Animator* masterAnimator = _instance->getAnimator();
+  // Bones are computed from world transforms, which only the commit above brings up to date.
+  Animator* masterAnimator = _instance->getAnimator();
+  for (auto const& [id, instanceToSync] : _syncMap) {
     masterAnimator->updateBoneMatricesForInstance(instanceToSync);
-#endif
   }
-
-  _transformManager.commitLocalTransformTransaction();
+#endif
 }
 
 TransformManager& AnimatorWrapper::getTransformManager() {
