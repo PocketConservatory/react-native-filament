@@ -32,6 +32,8 @@ private: // Exposed JS API
 
   void setReceiveShadow(std::shared_ptr<EntityWrapper> entityWrapper, bool receiveShadow);
 
+  void setCulling(std::shared_ptr<EntityWrapper> entityWrapper, bool enabled);
+
   std::shared_ptr<EntityWrapper> createPlane(std::shared_ptr<MaterialWrapper> materialWrapper, double halfExtendX, double halfExtendY,
                                              double halfExtendZ);
   std::shared_ptr<EntityWrapper> createImageBackgroundShape(std::shared_ptr<MaterialWrapper> materialWrapper);

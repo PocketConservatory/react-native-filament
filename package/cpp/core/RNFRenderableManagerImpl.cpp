@@ -193,6 +193,17 @@ void RenderableManagerImpl::setReceiveShadow(std::shared_ptr<EntityWrapper> enti
   renderableManager.setReceiveShadows(renderable, receiveShadow);
 }
 
+void RenderableManagerImpl::setCulling(std::shared_ptr<EntityWrapper> entityWrapper, bool enabled) {
+  if (entityWrapper == nullptr) {
+    throw std::invalid_argument("Entity is null");
+  }
+
+  RenderableManager& renderableManager = _engine->getRenderableManager();
+  Entity entity = entityWrapper->getEntity();
+  RenderableManager::Instance renderable = renderableManager.getInstance(entity);
+  renderableManager.setCulling(renderable, enabled);
+}
+
 std::shared_ptr<EntityWrapper> RenderableManagerImpl::createPlane(std::shared_ptr<MaterialWrapper> materialWrapper, double halfExtendX,
                                                                   double halfExtendY, double halfExtendZ) {
   if (materialWrapper == nullptr) {

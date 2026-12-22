@@ -65,6 +65,8 @@ public: // Public API
 
   void setReceiveShadow(std::shared_ptr<EntityWrapper> entityWrapper, bool receiveShadow);
 
+  void setCulling(std::shared_ptr<EntityWrapper> entityWrapper, bool enabled);
+
   std::shared_ptr<EntityWrapper> createPlane(std::shared_ptr<MaterialWrapper> materialWrapper, double halfExtendX, double halfExtendY,
                                              double halfExtendZ);
   VertexEntity createImageBackground(MaterialInstance* materialInstance);
