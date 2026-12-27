@@ -10,6 +10,7 @@ import { findNodeHandle, GestureResponderEvent } from 'react-native'
 import { Worklets } from 'react-native-worklets-core'
 import { getLogger } from '../utilities/logger/Logger'
 import { getTouchHandlers } from './TouchHandlerContext'
+import { shouldRenderFrame } from '../utilities/shouldRenderFrame'
 
 const Logger = getLogger()
 
@@ -29,6 +30,22 @@ export interface FilamentProps extends PublicNativeProps {
    * @default false
    */
   paused?: boolean
+  /**
+   * The maximum number of frames this view renders per second. By default every frame of the display is rendered
+   * (usually 60 per second, up to 120 on high refresh rate displays). A lower limit saves battery for scenes that
+   * don't need that, e.g. `maxFrameRate={30}` for a slowly animated model.
+   *
+   * Frames above the limit are skipped completely: the `renderCallback` isn't called for them, and
+   * `timeSinceLastFrame` is the time since the last frame that wasn't skipped. As only frames of the display can be
+   * rendered, the resulting frame rate is the display's refresh rate divided by a whole number, e.g. a limit of 50
+   * renders 30 frames per second on a 60 Hz display.
+   *
+   * @note This is unrelated to the `frameRateOptions` of the `FilamentScene`. Those tell Filament's dynamic
+   * resolution which frame rate to aim for when it scales the resolution with the GPU load, and never skip a frame.
+   *
+   * @default undefined (no limit)
+   */
+  maxFrameRate?: number
   /**
    * The id of the render context (see `useRenderContext().contextId`) whose `onError` handlers receive this view's
    * errors.
@@ -59,6 +76,12 @@ export class FilamentView extends React.PureComponent<FilamentProps> {
   // Only the frame listener added for the latest token renders; bumping it silences older listeners at once
   private renderToken = Worklets.createSharedValue(0)
   private isPaused = Worklets.createSharedValue(false)
+  // 0 means no limit
+  private maxFrameRate = Worklets.createSharedValue(0)
+  // The timestamp of the last frame the render callback was called for
+  private lastCallbackTimestamp = Worklets.createSharedValue(0)
+  // The timestamp of the last frame the renderer has drawn under a frame rate limit
+  private lastDrawnTimestamp = Worklets.createSharedValue(0)
   // The render token whose frame listener threw. Its listener stops rendering, so the error is reported once.
   private failedRenderToken = Worklets.createSharedValue(-1)
   private isComponentMounted = false
@@ -77,6 +100,7 @@ export class FilamentView extends React.PureComponent<FilamentProps> {
     this.ref = React.createRef<RefType>()
     this.viewId = viewIds++
     this.isPaused.value = props.paused ?? false
+    this.maxFrameRate.value = props.maxFrameRate ?? 0
   }
 
   private get handle(): number {
@@ -100,6 +124,9 @@ export class FilamentView extends React.PureComponent<FilamentProps> {
     renderToken.value = token
     const isSurfaceAlive = this.isSurfaceAlive
     const isPaused = this.isPaused
+    const maxFrameRate = this.maxFrameRate
+    const lastCallbackTimestamp = this.lastCallbackTimestamp
+    const lastDrawnTimestamp = this.lastDrawnTimestamp
     const failedRenderToken = this.failedRenderToken
     const contextId = this.props.contextId ?? NO_CONTEXT_ID
 
@@ -128,14 +155,29 @@ export class FilamentView extends React.PureComponent<FilamentProps> {
 
           if (renderToken.value !== token || failedRenderToken.value === token || !swapChain.isValid) return
 
+          let renderedFrameInfo = frameInfo
+          const frameRateLimit = maxFrameRate.value
+          if (frameRateLimit > 0) {
+            if (!shouldRenderFrame(frameInfo.timestamp, lastDrawnTimestamp.value, frameRateLimit)) return
+            // The choreographer measures the time since the last frame of the display, which may have been skipped.
+            // Only the first frame of this view has no earlier one to measure from.
+            const lastTimestamp = lastCallbackTimestamp.value
+            if (lastTimestamp > 0) {
+              renderedFrameInfo = { ...frameInfo, timeSinceLastFrame: (frameInfo.timestamp - lastTimestamp) / 1e9 }
+            }
+          }
+          lastCallbackTimestamp.value = frameInfo.timestamp
+
           try {
-            callback(frameInfo)
+            callback(renderedFrameInfo)
 
             // The render callback may have released the swapchain
             if (!swapChain.isValid) return
             if (renderer.beginFrame(swapChain, frameInfo.timestamp)) {
               renderer.render(view)
               renderer.endFrame()
+              // A frame the renderer didn't begin is not counted, so the next frame of the display retries it
+              if (frameRateLimit > 0) lastDrawnTimestamp.value = frameInfo.timestamp
             }
           } catch (error) {
             // Resources released by an unmount or a surface loss that this frame raced with
@@ -203,6 +245,9 @@ export class FilamentView extends React.PureComponent<FilamentProps> {
     if (prevProps.paused !== this.props.paused) {
       if (this.props.paused) this.pause()
       else this.resume()
+    }
+    if (prevProps.maxFrameRate !== this.props.maxFrameRate) {
+      this.maxFrameRate.value = this.props.maxFrameRate ?? 0
     }
     if (prevProps.renderCallback !== this.props.renderCallback && this.swapChain != null) {
       // Note: if swapChain was null, the renderCallback will be set/updated in onSurfaceCreated, which uses the latest renderCallback prop
