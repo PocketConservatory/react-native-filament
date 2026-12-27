@@ -7,7 +7,7 @@ import { FilamentErrorHandler } from '../ErrorUtils'
 import { useErrorHandler } from '../hooks/internal/useErrorHandler'
 
 type ForwardProps = PublicNativeProps &
-  Pick<FilamentProps, 'paused'> & {
+  Pick<FilamentProps, 'paused' | 'maxFrameRate'> & {
     style?: ViewStyle
     renderCallback?: RenderCallback
     /**
