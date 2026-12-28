@@ -68,6 +68,10 @@ std::shared_ptr<SwapChainWrapper> EngineWrapper::createSwapChainForSurface(std::
     throw std::runtime_error("Surface is null");
   }
 
+  // A surface can only have one swapchain. A view that is hidden and shown again quickly asks for a new one before JS
+  // has released the previous one.
+  pointee()->destroySwapChainOf(surface);
+
   void* nativeWindow = surface->getSurface();
   uint64_t flags = enableTransparentRendering ? SwapChain::CONFIG_TRANSPARENT : 0;
   return pointee()->createSwapChain(nativeWindow, flags, surface);

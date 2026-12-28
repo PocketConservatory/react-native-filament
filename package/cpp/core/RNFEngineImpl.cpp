@@ -211,7 +211,7 @@ void EngineImpl::destroySwapChainOf(const std::shared_ptr<Surface>& surface) {
     lifetime = std::move(_swapChainLifetime);
     _swapChain = nullptr;
   }
-  Logger::log(TAG, "Surface destroyed, destroying its swapchain...");
+  Logger::log(TAG, "Destroying the swapchain of a surface...");
   lifetime->destroy();
 }
 
