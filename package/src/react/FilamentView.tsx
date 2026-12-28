@@ -236,6 +236,9 @@ export class FilamentView extends React.PureComponent<FilamentProps> {
     if (!this.props.enableTransparentRendering) {
       this.updateTransparentRendering(false)
     }
+    // React also unmounts and mounts a component it hides and shows again (<Suspense>, <Activity>, react-freeze).
+    // The native view stays alive then and won't call onViewReady again, so connect to it here.
+    if (this.view != null) this.connectView(this.view)
   }
 
   componentDidUpdate(prevProps: Readonly<FilamentProps>): void {
@@ -298,7 +301,6 @@ export class FilamentView extends React.PureComponent<FilamentProps> {
 
   // This registers the surface provider, which will be notified when the surface is ready to draw on:
   private onViewReady = async () => {
-    const context = this.getContext()
     const handle = this.handle
     Logger.debug('Finding FilamentView with handle', handle)
     try {
@@ -315,20 +317,30 @@ export class FilamentView extends React.PureComponent<FilamentProps> {
       throw new Error(`Failed to find FilamentView #${handle}!`)
     }
     if (!this.isComponentMounted) {
-      // It can happen that while the above async function executed the view was already removed
+      // It can happen that while the above async function executed the view was already removed or hidden.
+      // If it was hidden, componentDidMount connects it once it is shown again.
       Logger.debug('➡️ Component already unmounted, skipping setup')
       return
     }
     Logger.debug('Found FilamentView!')
+    this.connectView(this.view)
+  }
+
+  /**
+   * Links the native view with the choreographer and the engine, and starts rendering once its surface exists.
+   * Runs once per mount; {@linkcode componentWillUnmount} undoes it.
+   */
+  private connectView(view: RNFFilamentView) {
+    const context = this.getContext()
     // Link the view with the choreographer.
     // When the view gets destroyed, the choreographer will be stopped.
-    this.view.setChoreographer(context.choreographer)
+    view.setChoreographer(context.choreographer)
 
     if (this.ref.current == null) {
       throw new Error('Ref is not set!')
     }
 
-    const surfaceProvider = this.view.getSurfaceProvider()
+    const surfaceProvider = view.getSurfaceProvider()
     const filamentDispatcher = FilamentProxy.getCurrentDispatcher()
     this.surfaceCreatedListener = surfaceProvider.addOnSurfaceCreatedListener(() => {
       this.onSurfaceCreated(surfaceProvider)
