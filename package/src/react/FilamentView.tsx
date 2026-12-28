@@ -85,6 +85,10 @@ export class FilamentView extends React.PureComponent<FilamentProps> {
   // The render token whose frame listener threw. Its listener stops rendering, so the error is reported once.
   private failedRenderToken = Worklets.createSharedValue(-1)
   private isComponentMounted = false
+  // The native view sends onViewReady only once, possibly while React has the component hidden
+  private isNativeViewReady = false
+  private isFindingView = false
+  private appliedProps: Pick<FilamentProps, 'enableTransparentRendering' | 'paused' | 'maxFrameRate'>
   private viewId: number
 
   /**
@@ -101,6 +105,7 @@ export class FilamentView extends React.PureComponent<FilamentProps> {
     this.viewId = viewIds++
     this.isPaused.value = props.paused ?? false
     this.maxFrameRate.value = props.maxFrameRate ?? 0
+    this.appliedProps = { enableTransparentRendering: true, paused: props.paused, maxFrameRate: props.maxFrameRate }
   }
 
   private get handle(): number {
@@ -229,26 +234,39 @@ export class FilamentView extends React.PureComponent<FilamentProps> {
     return this.context
   }
 
+  /**
+   * React also unmounts and mounts a component it hides and shows again (<Suspense>, <Activity>, react-freeze), while
+   * the native view stays alive. So everything {@linkcode componentWillUnmount} undoes has to be set up here.
+   */
   componentDidMount(): void {
     Logger.debug('Mounting FilamentView', this.viewId)
     this.isComponentMounted = true
-    // Setup transparency mode:
-    if (!this.props.enableTransparentRendering) {
-      this.updateTransparentRendering(false)
+    this.applyProps()
+    if (this.isNativeViewReady) this.setUpView()
+  }
+
+  /**
+   * Applies the props that changed since they were last applied. Compares with those instead of `prevProps`, as React
+   * doesn't call componentDidUpdate for props that change in the commit that shows a hidden component.
+   */
+  private applyProps() {
+    const { enableTransparentRendering, paused, maxFrameRate } = this.props
+    const applied = this.appliedProps
+    this.appliedProps = { enableTransparentRendering, paused, maxFrameRate }
+    if (applied.enableTransparentRendering !== enableTransparentRendering) {
+      this.updateTransparentRendering(enableTransparentRendering ?? true)
+    }
+    if (applied.paused !== paused) {
+      if (paused) this.pause()
+      else this.resume()
+    }
+    if (applied.maxFrameRate !== maxFrameRate) {
+      this.maxFrameRate.value = maxFrameRate ?? 0
     }
   }
 
   componentDidUpdate(prevProps: Readonly<FilamentProps>): void {
-    if (prevProps.enableTransparentRendering !== this.props.enableTransparentRendering) {
-      this.updateTransparentRendering(this.props.enableTransparentRendering ?? true)
-    }
-    if (prevProps.paused !== this.props.paused) {
-      if (this.props.paused) this.pause()
-      else this.resume()
-    }
-    if (prevProps.maxFrameRate !== this.props.maxFrameRate) {
-      this.maxFrameRate.value = this.props.maxFrameRate ?? 0
-    }
+    this.applyProps()
     if (prevProps.renderCallback !== this.props.renderCallback && this.swapChain != null) {
       // Note: if swapChain was null, the renderCallback will be set/updated in onSurfaceCreated, which uses the latest renderCallback prop
       this.updateRenderCallback(this.props.renderCallback, this.swapChain)
@@ -296,39 +314,60 @@ export class FilamentView extends React.PureComponent<FilamentProps> {
     this.cleanupResources()
   }
 
-  // This registers the surface provider, which will be notified when the surface is ready to draw on:
   private onViewReady = async () => {
-    const context = this.getContext()
-    const handle = this.handle
-    Logger.debug('Finding FilamentView with handle', handle)
-    try {
-      this.view = await FilamentProxy.findFilamentView(handle)
-    } catch (error) {
+    this.isNativeViewReady = true
+    // While hidden the ref is detached, so the view can't be found. componentDidMount sets it up once it is shown.
+    if (this.isComponentMounted) await this.setUpView()
+  }
+
+  private async setUpView() {
+    if (this.view == null) {
+      // The pending call connects the view, or the next componentDidMount if the component is hidden by then
+      if (this.isFindingView) return
+      const handle = this.handle
+      Logger.debug('Finding FilamentView with handle', handle)
+      this.isFindingView = true
+      try {
+        this.view = await FilamentProxy.findFilamentView(handle)
+      } catch (error) {
+        if (!this.isComponentMounted) {
+          // The native view is already gone, nothing left to set up
+          Logger.debug('➡️ Component already unmounted, skipping setup')
+          return
+        }
+        throw error
+      } finally {
+        this.isFindingView = false
+      }
+      if (this.view == null) {
+        throw new Error(`Failed to find FilamentView #${handle}!`)
+      }
       if (!this.isComponentMounted) {
-        // The native view is already gone, nothing left to set up
+        // It can happen that while the above async function executed the view was already removed or hidden
         Logger.debug('➡️ Component already unmounted, skipping setup')
         return
       }
-      throw error
+      Logger.debug('Found FilamentView!')
     }
-    if (this.view == null) {
-      throw new Error(`Failed to find FilamentView #${handle}!`)
-    }
-    if (!this.isComponentMounted) {
-      // It can happen that while the above async function executed the view was already removed
-      Logger.debug('➡️ Component already unmounted, skipping setup')
-      return
-    }
-    Logger.debug('Found FilamentView!')
+    this.connectView(this.view)
+  }
+
+  /**
+   * Links the native view with the choreographer and the engine, and starts rendering once its surface exists.
+   * Runs once per mount; {@linkcode componentWillUnmount} undoes it.
+   */
+  private connectView(view: RNFFilamentView) {
+    const context = this.getContext()
     // Link the view with the choreographer.
     // When the view gets destroyed, the choreographer will be stopped.
-    this.view.setChoreographer(context.choreographer)
+    view.setChoreographer(context.choreographer)
 
     if (this.ref.current == null) {
       throw new Error('Ref is not set!')
     }
 
-    const surfaceProvider = this.view.getSurfaceProvider()
+    // This registers the surface provider, which will be notified when the surface is ready to draw on:
+    const surfaceProvider = view.getSurfaceProvider()
     const filamentDispatcher = FilamentProxy.getCurrentDispatcher()
     this.surfaceCreatedListener = surfaceProvider.addOnSurfaceCreatedListener(() => {
       this.onSurfaceCreated(surfaceProvider)
