@@ -14,6 +14,7 @@
 #include "jsi/RNFPointerHolder.h"
 
 #include <filament/RenderableManager.h>
+#include <filament/TextureSampler.h>
 #include <gltfio/TextureProvider.h>
 
 namespace margelo {
@@ -31,11 +32,8 @@ class RenderableManagerImpl {
 public:
   explicit RenderableManagerImpl(std::shared_ptr<Engine> engine, std::shared_ptr<Dispatcher> rendererDispatcher)
       : _engine(engine), _rendererDispatcher(rendererDispatcher) {
-    // Deleted on the render thread, see the resource loader in EngineImpl.
-    _textureProvider = References<TextureProvider>::adoptRef(filament::gltfio::createStbProvider(_engine.get()),
-                                                             [engine, rendererDispatcher](TextureProvider* provider) {
-                                                               rendererDispatcher->runAsync([engine, provider]() { delete provider; });
-                                                             });
+    _stbProvider = adoptTextureProvider(createStbProvider(_engine.get()));
+    _ktx2Provider = adoptTextureProvider(createKtx2Provider(_engine.get()));
   }
 
 public: // Public API
@@ -53,7 +51,17 @@ public: // Public API
 
   void setInstanceEntitiesOpacity(FilamentInstance* instance, double opacity);
 
+  /**
+   * Creates a texture from a PNG, a JPEG or a KTX2 file. A KTX2 file stays compressed in memory if the device supports it. Its transfer
+   * function has to match the given flags.
+   */
   Texture* createTextureFromBuffer(std::shared_ptr<FilamentBuffer> buffer, const std::string& textureFlags);
+
+  /**
+   * How to read the textures of createTextureFromBuffer. Their mipmaps keep them from flickering when they are small on the screen, and
+   * anisotropy keeps them sharp where a surface turns away from the camera.
+   */
+  static TextureSampler createTextureSampler();
 
   /**
    * Will select the first material instance from the entity. Will set the baseColorMap parameter to the given textureBuffer.
@@ -91,14 +99,21 @@ public: // Public API
   void setMorphWeights(std::shared_ptr<EntityWrapper> entity, const std::vector<float>& weights, size_t offset);
 
 private:
-  // Calls the TextureProvider to start loading the resource
+  std::shared_ptr<TextureProvider> adoptTextureProvider(TextureProvider* provider) {
+    // Deleted on the render thread, see the resource loader in EngineImpl.
+    return References<TextureProvider>::adoptRef(provider, [engine = _engine, dispatcher = _rendererDispatcher](TextureProvider* ref) {
+      dispatcher->runAsync([engine, ref]() { delete ref; });
+    });
+  }
+  // Calls the TextureProviders to start loading the resource
   void startUpdateResourceLoading();
   std::unique_ptr<DebugVertex[]> createCubeVertices(float halfExtentX, float halfExtentY, float halfExtentZ, uint32_t color);
 
 private:
   std::shared_ptr<Engine> _engine;
   std::shared_ptr<Dispatcher> _rendererDispatcher;
-  std::shared_ptr<TextureProvider> _textureProvider;
+  std::shared_ptr<TextureProvider> _stbProvider;
+  std::shared_ptr<TextureProvider> _ktx2Provider;
   // Keep a list of all material instances the RenderableManager creates, so we can clean them up when the RenderableManager is
   std::vector<std::shared_ptr<MaterialInstance>> _materialInstances;
   std::vector<std::unique_ptr<DebugVertex[]>> _debugVerticesList;

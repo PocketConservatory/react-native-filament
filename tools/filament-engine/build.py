@@ -18,12 +18,17 @@ FILAMENT_VERSION = "1.77.3"
 COMMIT = "d852e34cd5629a6f3851d613dcd17aa0ffd025a2"
 MATERIAL_VERSION = 77
 NDK_VERSION = "29.0.14206865"
+EMSDK_VERSION = "5.0.4"
 HOST_TOOLS_SHA256 = "c1ef146a7efa504fcdc3aa06aa2db9b2f89d91436fcb87f2b4c15c95862ffeb8"
 ROOT = Path(__file__).resolve().parents[2]
 PATCH = ROOT / "package/filament_animator_feat.patch"
 # Xcode 27's libc++ rejects Filament's iOS 11 / simulator 13 minimums; React Native requires 15.1.
 IOS_DEPLOYMENT_PATCH = Path(__file__).with_name("ios-deployment-target.patch")
 IOS_DEPLOYMENT_TARGET = "15.1"
+# Textures stay ASTC on devices that support it. astc-support: Google's fixes of 1.79 and 1.81 (google/filament#10599 and
+# #10758), without which Android, browsers and, for sRGB, iOS never report ASTC, and ours for Apple GPUs before Apple6, which
+# don't have the HDR profile that Filament takes for linear ASTC. ktx2-astc: gltfio asks for ASTC before ETC2.
+ASTC_PATCHES = [Path(__file__).with_name(name) for name in ("astc-support.patch", "ktx2-astc.patch")]
 
 # Android ABI -> Filament toolchain file suffix.
 ANDROID_ABIS = {
@@ -127,6 +132,7 @@ def assemble(install, output, platform, libraries, library_dirs, inputs):
         "materialVersion": MATERIAL_VERSION,
         "platform": platform,
         "animatorPatchSha256": sha256(PATCH),
+        "astcPatchesSha256": [sha256(patch) for patch in ASTC_PATCHES],
         **{key: value for key, value in inputs.items() if key != "source"},
         "omittedLibraries": sorted(dropped),
         "files": files,
@@ -135,18 +141,13 @@ def assemble(install, output, platform, libraries, library_dirs, inputs):
     print(f"Engine ready: {engine} ({len(files)} files)")
 
 
-def build_android(args):
-    """Cross-compile every shipped ABI with the pinned NDK and official host tools."""
-    ndk = args.ndk.resolve()
-    if f"Pkg.Revision = {NDK_VERSION}" not in (ndk / "source.properties").read_text():
-        raise SystemExit(f"Expected Android NDK {NDK_VERSION}")
-    if sha256(args.host_tools) != HOST_TOOLS_SHA256:
+def import_host_tools(archive, work):
+    """Unpack the official host tools into `work` and return the folder that lets a cross build import them."""
+    if sha256(archive) != HOST_TOOLS_SHA256:
         raise SystemExit("Host tools archive does not match the official Filament mac release")
-    source = args.source.resolve()
-    work = source / "out/tonic-android"
     host_tools = work / "host-tools"
     host_tools.mkdir(parents=True, exist_ok=True)
-    run("tar", "-xzf", args.host_tools, "-C", host_tools)
+    run("tar", "-xzf", archive, "-C", host_tools)
     imports = work / "host"
     imports.mkdir(exist_ok=True)
     lines = []
@@ -157,6 +158,17 @@ def build_android(args):
         lines += [f"if(NOT TARGET {name})", f"add_executable({name} IMPORTED GLOBAL)",
                   f'set_target_properties({name} PROPERTIES IMPORTED_LOCATION "{executable}")', "endif()"]
     (imports / "ImportExecutables-Release.cmake").write_text("\n".join(lines) + "\n")
+    return imports
+
+
+def build_android(args):
+    """Cross-compile every shipped ABI with the pinned NDK and official host tools."""
+    ndk = args.ndk.resolve()
+    if f"Pkg.Revision = {NDK_VERSION}" not in (ndk / "source.properties").read_text():
+        raise SystemExit(f"Expected Android NDK {NDK_VERSION}")
+    source = args.source.resolve()
+    work = source / "out/tonic-android"
+    imports = import_host_tools(args.host_tools, work)
     # Filament's toolchain files locate the NDK as $ANDROID_HOME/ndk/<version>.
     sdk_ndk = work / "sdk/ndk"
     sdk_ndk.mkdir(parents=True, exist_ok=True)
@@ -197,11 +209,35 @@ def build_ios(args):
     })
 
 
+def build_web(args):
+    """Build filament.js and filament.wasm, which the package doesn't ship: they show what a phone draws in a browser."""
+    emsdk = args.emsdk.resolve()
+    emscripten = emsdk / "upstream/emscripten"
+    if (emscripten / "emscripten-version.txt").read_text().strip().strip('"') != EMSDK_VERSION:
+        raise SystemExit(f"Expected Emscripten {EMSDK_VERSION}")
+    source = args.source.resolve()
+    work = source / "out/tonic-web"
+    imports = import_host_tools(args.host_tools, work)
+    environment = {**os.environ, "EMSDK": str(emsdk), "EM_CONFIG": str(emsdk / ".emscripten")}
+    cmake = args.cmake_bin.resolve()
+    output = args.output.resolve()
+    output.mkdir(parents=True)
+    build = work / "build"
+    run(cmake / "cmake", "-S", source, "-B", build, "-G", "Ninja", f"-DCMAKE_MAKE_PROGRAM={cmake / 'ninja'}",
+        "-DCMAKE_BUILD_TYPE=Release", "-DWASM=1",
+        f"-DCMAKE_TOOLCHAIN_FILE={emscripten / 'cmake/Modules/Platform/Emscripten.cmake'}",
+        f"-DIMPORT_EXECUTABLES_DIR={imports.relative_to(source)}", env=environment)
+    run(cmake / "cmake", "--build", build, "--target", "filament-js", "--parallel", args.jobs, env=environment)
+    archive = output / f"filament-{FILAMENT_VERSION}-web.tgz"
+    run("tar", "-czf", archive, "-C", build / "web/filament-js", "filament.js", "filament.wasm")
+    print(f"{sha256(archive)}  {archive.name}")
+
+
 def main():
     """Parse arguments and build the requested platform."""
     parser = argparse.ArgumentParser(description=__doc__)
     platforms = parser.add_subparsers(dest="platform", required=True)
-    for name in ("android", "ios"):
+    for name in ("android", "ios", "web"):
         command = platforms.add_parser(name)
         command.add_argument("--source", type=Path, required=True, help="Filament v1.77.3 checkout")
         command.add_argument("--cmake-bin", type=Path, required=True,
@@ -209,13 +245,17 @@ def main():
         command.add_argument("--output", type=Path, required=True, help="New output directory")
         if name == "android":
             command.add_argument("--ndk", type=Path, required=True)
+        if name == "web":
+            command.add_argument("--emsdk", type=Path, required=True)
+        if name != "ios":
             command.add_argument("--host-tools", type=Path, required=True,
                                  help="filament-v1.77.3-mac.tgz")
             command.add_argument("--jobs", type=int, default=8)
     args = parser.parse_args()
-    patches = [PATCH] + ([IOS_DEPLOYMENT_PATCH] if args.platform == "ios" else [])
+    support, provider = ASTC_PATCHES
+    patches = [support, PATCH, provider] + ([IOS_DEPLOYMENT_PATCH] if args.platform == "ios" else [])
     prepare_source(args.source.resolve(), patches)
-    (build_android if args.platform == "android" else build_ios)(args)
+    {"android": build_android, "ios": build_ios, "web": build_web}[args.platform](args)
 
 
 if __name__ == "__main__":

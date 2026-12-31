@@ -10,6 +10,7 @@
 #include "core/RNFFilamentInstanceWrapper.h"
 
 #include <cmath>
+#include <cstring>
 
 #include <filament/IndexBuffer.h>
 #include <filament/MaterialInstance.h>
@@ -83,17 +84,23 @@ void RenderableManagerImpl::setMaterialInstanceAt(std::shared_ptr<EntityWrapper>
   renderableManager.setMaterialInstanceAt(renderable, index, materialInstance->getMaterialInstance());
 }
 
+static bool isKtx2(const uint8_t* data, size_t size) {
+  constexpr uint8_t identifier[] = {0xAB, 'K', 'T', 'X', ' ', '2', '0', 0xBB, '\r', '\n', 0x1A, '\n'};
+  return size >= sizeof(identifier) && std::memcmp(data, identifier, sizeof(identifier)) == 0;
+}
+
 Texture* RenderableManagerImpl::createTextureFromBuffer(std::shared_ptr<FilamentBuffer> buffer, const std::string& textureFlags) {
   TextureProvider::TextureFlags textureFlagsEnum;
   EnumMapper::convertJSUnionToEnum(textureFlags, &textureFlagsEnum);
 
-  // The mimeType isn't actually used in the stb provider, so we can leave it out!
+  // The mimeType isn't actually used in the providers, so we can leave it out!
   const char* mimeType = nullptr;
   auto bufferData = buffer->getBuffer();
-  Texture* texture = _textureProvider->pushTexture(bufferData->getData(), bufferData->getSize(), mimeType, textureFlagsEnum);
+  auto& textureProvider = isKtx2(bufferData->getData(), bufferData->getSize()) ? _ktx2Provider : _stbProvider;
+  Texture* texture = textureProvider->pushTexture(bufferData->getData(), bufferData->getSize(), mimeType, textureFlagsEnum);
 
   if (texture == nullptr) {
-    std::string error = _textureProvider->getPushMessage();
+    std::string error = textureProvider->getPushMessage();
     Logger::log(TAG, "Error loading texture: %s", error.c_str());
     throw std::runtime_error("Error loading texture: " + error);
   }
@@ -101,6 +108,13 @@ Texture* RenderableManagerImpl::createTextureFromBuffer(std::shared_ptr<Filament
   startUpdateResourceLoading();
 
   return texture;
+}
+
+TextureSampler RenderableManagerImpl::createTextureSampler() {
+  TextureSampler sampler(TextureSampler::MinFilter::LINEAR_MIPMAP_LINEAR, TextureSampler::MagFilter::LINEAR,
+                         TextureSampler::WrapMode::REPEAT);
+  sampler.setAnisotropy(4.0f);
+  return sampler;
 }
 
 void RenderableManagerImpl::changeMaterialTextureMap(std::shared_ptr<EntityWrapper> entityWrapper, const std::string& materialName,
@@ -148,9 +162,8 @@ void RenderableManagerImpl::changeMaterialTextureMap(std::shared_ptr<EntityWrapp
         });
       });
 
-  auto sampler = TextureSampler(TextureSampler::MinFilter::LINEAR, TextureSampler::MagFilter::LINEAR, TextureSampler::WrapMode::REPEAT);
   Texture* texture = createTextureFromBuffer(textureBuffer, textureFlags);
-  newInstance->setParameter("baseColorMap", texture, sampler);
+  newInstance->setParameter("baseColorMap", texture, createTextureSampler());
   renderableManager.setMaterialInstanceAt(instance, primitiveIndex, newInstance.get());
   _materialInstances.push_back(newInstance);
 
@@ -159,14 +172,16 @@ void RenderableManagerImpl::changeMaterialTextureMap(std::shared_ptr<EntityWrapp
 }
 
 void RenderableManagerImpl::startUpdateResourceLoading() {
-  while (_textureProvider->getPoppedCount() < _textureProvider->getPushedCount()) {
-    // The following call gives the provider an opportunity to reap the results of any
-    // background decoder work that has been completed
-    _textureProvider->updateQueue();
+  for (const auto& textureProvider : {_stbProvider, _ktx2Provider}) {
+    while (textureProvider->getPoppedCount() < textureProvider->getPushedCount()) {
+      // The following call gives the provider an opportunity to reap the results of any
+      // background decoder work that has been completed
+      textureProvider->updateQueue();
 
-    // Check for textures that now have all their miplevels initialized.
-    while (Texture* _texture = _textureProvider->popTexture()) {
-      Logger::log(TAG, "%p has all its miplevels ready.", _texture);
+      // Check for textures that now have all their miplevels initialized.
+      while (Texture* _texture = textureProvider->popTexture()) {
+        Logger::log(TAG, "%p has all its miplevels ready.", _texture);
+      }
     }
   }
 }
