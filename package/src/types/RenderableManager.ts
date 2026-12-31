@@ -60,7 +60,8 @@ export interface RenderableManager extends PointerHolder {
   setInstanceEntitiesOpacity(instance: FilamentInstance, opacity: number): void
 
   /**
-   * Sets the baseColorMap parameter to the given textureBuffer.
+   * Sets the baseColorMap parameter to the given textureBuffer: a PNG, a JPEG or a KTX2 file, whose transfer function has to match
+   * textureFlags.
    * @worklet
    */
   changeMaterialTextureMap(renderable: Entity, materialName: string, textureBuffer: FilamentBuffer, textureFlags: TextureFlags): void

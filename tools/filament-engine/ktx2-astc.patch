@@ -1,0 +1,14 @@
+diff --git a/libs/gltfio/src/Ktx2Provider.cpp b/libs/gltfio/src/Ktx2Provider.cpp
+index 712cdbe0..9a963404 100644
+--- a/libs/gltfio/src/Ktx2Provider.cpp
++++ b/libs/gltfio/src/Ktx2Provider.cpp
+@@ -239,6 +239,9 @@ Ktx2Provider::Ktx2Provider(Engine* engine) : mEngine(engine) {
+ #endif
+     mKtxReader.reset(new ktxreader::Ktx2Reader(*engine, quiet));
+ 
++    // The reader takes the first format that the device supports and that fits the transfer function.
++    mKtxReader->requestFormat(Texture::InternalFormat::SRGB8_ALPHA8_ASTC_4x4);
++    mKtxReader->requestFormat(Texture::InternalFormat::RGBA_ASTC_4x4);
+     mKtxReader->requestFormat(Texture::InternalFormat::ETC2_EAC_SRGBA8);
+     mKtxReader->requestFormat(Texture::InternalFormat::DXT5_SRGBA);
+     mKtxReader->requestFormat(Texture::InternalFormat::DXT5_RGBA);

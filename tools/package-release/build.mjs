@@ -48,13 +48,15 @@ async function manifest(directory, relative) {
 const nativeManifest = async directory => JSON.stringify({ ...await manifest(directory, 'android/libs'), ...await manifest(directory, 'ios/libs') })
 
 // An engine tree must be exactly what its tonic-engine.json describes, built from the pinned
-// commit with the tracked Animator patch, and its headers must be the tracked headers.
+// commit with the tracked patches, and its headers must be the tracked headers.
 async function verifyEngine(platform) {
   const engine = engines[platform]
   const record = JSON.parse(await readFile(path.join(engine, 'tonic-engine.json'), 'utf8'))
   const patch = sha256(await readFile(path.join(root, 'package/filament_animator_feat.patch')))
-  if (record.platform !== platform || record.commit !== engineCommit || record.materialVersion !== engineMaterialVersion || record.animatorPatchSha256 !== patch) {
-    throw new Error(`${platform} engine was not built from Filament ${engineCommit} with the tracked Animator patch`)
+  const astcPatches = []
+  for (const name of ['astc-support.patch', 'ktx2-astc.patch']) astcPatches.push(sha256(await readFile(path.join(root, 'tools/filament-engine', name))))
+  if (record.platform !== platform || record.commit !== engineCommit || record.materialVersion !== engineMaterialVersion || record.animatorPatchSha256 !== patch || JSON.stringify(record.astcPatchesSha256) !== JSON.stringify(astcPatches)) {
+    throw new Error(`${platform} engine was not built from Filament ${engineCommit} with the tracked patches`)
   }
   const actual = await manifest(engine, '')
   delete actual['tonic-engine.json']

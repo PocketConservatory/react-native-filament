@@ -102,7 +102,7 @@ void testAddDuringFrame() {
   std::puts("PASS add during frame");
 }
 
-// stop() from inside a frame races start()/stop() on another thread, as alpha's pause does (frame worklet and JS).
+// stop() from inside a frame races start()/stop() on another thread (frame worklet and JS).
 // Afterwards, frames must be delivered exactly when the platform is running.
 void testStartStopRace() {
   constexpr int rounds = 300;

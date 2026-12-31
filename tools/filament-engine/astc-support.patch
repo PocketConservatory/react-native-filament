@@ -1,0 +1,106 @@
+diff --git a/filament/backend/src/metal/MetalEnums.mm b/filament/backend/src/metal/MetalEnums.mm
+index 794f7938..4c3d2262 100644
+--- a/filament/backend/src/metal/MetalEnums.mm
++++ b/filament/backend/src/metal/MetalEnums.mm
+@@ -119,10 +119,28 @@ MTLPixelFormat getMetalFormat(MetalContext* context, TextureFormat format) noexc
+     }
+ #endif
+ 
+-    // Only iOS 13.0 and Apple Silicon support the ASTC HDR profile. Older OS versions fallback to
+-    // LDR. The HDR profile is a superset of the LDR profile.
++    // Only GPUs from Apple6 on support the ASTC HDR profile. Older ones fall back to LDR. The HDR
++    // profile is a superset of the LDR profile.
+     if (context->highestSupportedGpuFamily.apple >= 2) {
+-        if (@available(iOS 13, *)) {
++        // sRGB ASTC shares the LDR family requirement; the GPU decodes sRGB on sample.
++        switch (format) {
++            case TextureFormat::SRGB8_ALPHA8_ASTC_4x4: return MTLPixelFormatASTC_4x4_sRGB;
++            case TextureFormat::SRGB8_ALPHA8_ASTC_5x4: return MTLPixelFormatASTC_5x4_sRGB;
++            case TextureFormat::SRGB8_ALPHA8_ASTC_5x5: return MTLPixelFormatASTC_5x5_sRGB;
++            case TextureFormat::SRGB8_ALPHA8_ASTC_6x5: return MTLPixelFormatASTC_6x5_sRGB;
++            case TextureFormat::SRGB8_ALPHA8_ASTC_6x6: return MTLPixelFormatASTC_6x6_sRGB;
++            case TextureFormat::SRGB8_ALPHA8_ASTC_8x5: return MTLPixelFormatASTC_8x5_sRGB;
++            case TextureFormat::SRGB8_ALPHA8_ASTC_8x6: return MTLPixelFormatASTC_8x6_sRGB;
++            case TextureFormat::SRGB8_ALPHA8_ASTC_8x8: return MTLPixelFormatASTC_8x8_sRGB;
++            case TextureFormat::SRGB8_ALPHA8_ASTC_10x5: return MTLPixelFormatASTC_10x5_sRGB;
++            case TextureFormat::SRGB8_ALPHA8_ASTC_10x6: return MTLPixelFormatASTC_10x6_sRGB;
++            case TextureFormat::SRGB8_ALPHA8_ASTC_10x8: return MTLPixelFormatASTC_10x8_sRGB;
++            case TextureFormat::SRGB8_ALPHA8_ASTC_10x10: return MTLPixelFormatASTC_10x10_sRGB;
++            case TextureFormat::SRGB8_ALPHA8_ASTC_12x10: return MTLPixelFormatASTC_12x10_sRGB;
++            case TextureFormat::SRGB8_ALPHA8_ASTC_12x12: return MTLPixelFormatASTC_12x12_sRGB;
++            default: break;
++        }
++        if (context->highestSupportedGpuFamily.apple >= 6) {
+             switch (format) {
+                 case TextureFormat::RGBA_ASTC_4x4: return MTLPixelFormatASTC_4x4_HDR;
+                 case TextureFormat::RGBA_ASTC_5x4: return MTLPixelFormatASTC_5x4_HDR;
+diff --git a/filament/backend/src/opengl/GLUtils.h b/filament/backend/src/opengl/GLUtils.h
+index f71f059a..b5b809d7 100644
+--- a/filament/backend/src/opengl/GLUtils.h
++++ b/filament/backend/src/opengl/GLUtils.h
+@@ -613,7 +613,7 @@ constexpr /* inline */ GLenum getInternalFormat(TextureFormat const format) noex
+             return 0;
+ #endif
+ 
+-#if defined(GL_KHR_texture_compression_astc_hdr)
++#if defined(GL_KHR_texture_compression_astc_hdr) || defined(GL_KHR_texture_compression_astc_ldr)
+         case TextureFormat::RGBA_ASTC_4x4:     return GL_COMPRESSED_RGBA_ASTC_4x4_KHR;
+         case TextureFormat::RGBA_ASTC_5x4:     return GL_COMPRESSED_RGBA_ASTC_5x4_KHR;
+         case TextureFormat::RGBA_ASTC_5x5:     return GL_COMPRESSED_RGBA_ASTC_5x5_KHR;
+diff --git a/filament/backend/src/opengl/OpenGLContext.cpp b/filament/backend/src/opengl/OpenGLContext.cpp
+index ff482ed4..c611c4c6 100644
+--- a/filament/backend/src/opengl/OpenGLContext.cpp
++++ b/filament/backend/src/opengl/OpenGLContext.cpp
+@@ -718,13 +718,16 @@ void OpenGLContext::initExtensionsGLES(Extensions* ext, GLint major, GLint minor
+     ext->OES_texture_npot = exts.has("GL_OES_texture_npot"sv);
+     ext->OES_vertex_array_object = exts.has("GL_OES_vertex_array_object"sv);
+     ext->OVR_multiview2 = exts.has("GL_OVR_multiview2"sv);
++    ext->WEBGL_compressed_texture_astc = exts.has("WEBGL_compressed_texture_astc"sv);
+     ext->WEBGL_compressed_texture_etc = exts.has("WEBGL_compressed_texture_etc"sv);
+     ext->WEBGL_compressed_texture_s3tc = exts.has("WEBGL_compressed_texture_s3tc"sv);
+     ext->WEBGL_compressed_texture_s3tc_srgb = exts.has("WEBGL_compressed_texture_s3tc_srgb"sv);
+ 
+-    // ES 3.2 implies EXT_color_buffer_float (but not necessarily filterable)
++    // ES 3.2 implies EXT_color_buffer_float (but not necessarily filterable) and
++    // KHR_texture_compression_astc_ldr
+     if (major > 3 || (major == 3 && minor >= 2)) {
+         ext->EXT_color_buffer_float = true;
++        ext->KHR_texture_compression_astc_ldr = true;
+     }
+     // ES 3.x implies EXT_discard_framebuffer, OES_vertex_array_object and OES_texture_half_float_linear
+     if (major >= 3) {
+@@ -786,6 +789,7 @@ void OpenGLContext::initExtensionsGL(Extensions* ext, GLint major, GLint minor)
+     ext->OES_texture_npot = true;
+     ext->OES_vertex_array_object = true;
+     ext->OVR_multiview2 = exts.has("GL_OVR_multiview2"sv);
++    ext->WEBGL_compressed_texture_astc = false;
+     ext->WEBGL_compressed_texture_etc = false;
+     ext->WEBGL_compressed_texture_s3tc = false;
+     ext->WEBGL_compressed_texture_s3tc_srgb = false;
+diff --git a/filament/backend/src/opengl/OpenGLContext.h b/filament/backend/src/opengl/OpenGLContext.h
+index c5af962e..ce40e923 100644
+--- a/filament/backend/src/opengl/OpenGLContext.h
++++ b/filament/backend/src/opengl/OpenGLContext.h
+@@ -212,6 +212,7 @@ public:
+         bool OES_texture_npot;
+         bool OES_vertex_array_object;
+         bool OVR_multiview2;
++        bool WEBGL_compressed_texture_astc;
+         bool WEBGL_compressed_texture_etc;
+         bool WEBGL_compressed_texture_s3tc;
+         bool WEBGL_compressed_texture_s3tc_srgb;
+diff --git a/filament/backend/src/opengl/OpenGLDriver.cpp b/filament/backend/src/opengl/OpenGLDriver.cpp
+index ce8c407a..af2e982c 100644
+--- a/filament/backend/src/opengl/OpenGLDriver.cpp
++++ b/filament/backend/src/opengl/OpenGLDriver.cpp
+@@ -2892,7 +2892,9 @@ bool OpenGLDriver::isTextureFormatSupported(TextureFormat const format) {
+         return  ext.EXT_texture_compression_bptc;
+     }
+     if (isASTCCompression(format)) {
+-        return ext.KHR_texture_compression_astc_hdr;
++        return ext.KHR_texture_compression_astc_ldr ||
++               ext.KHR_texture_compression_astc_hdr ||
++               ext.WEBGL_compressed_texture_astc;
+     }
+     if (mContext.isES2()) {
+         return textureFormatToFormatAndType(format).first != GL_NONE;

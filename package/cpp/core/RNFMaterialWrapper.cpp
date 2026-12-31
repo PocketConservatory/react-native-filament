@@ -33,11 +33,9 @@ MaterialWrapper::setDefaultTextureParameter(std::shared_ptr<RenderableManagerWra
 
   // Create a texture from the buffer using the renderable manager:
   Texture* texture = renderableManager->createTextureFromBuffer(buffer, textureFlags);
-  TextureSampler sampler =
-      TextureSampler(TextureSampler::MinFilter::LINEAR, TextureSampler::MagFilter::LINEAR, TextureSampler::WrapMode::REPEAT);
 
   // Set the texture
-  pointee()->setDefaultTextureParameter(name, texture, sampler);
+  pointee()->setDefaultTextureParameter(name, texture, RenderableManagerImpl::createTextureSampler());
 
   // Return the texture size
   std::unordered_map<std::string, int> textureSize;
